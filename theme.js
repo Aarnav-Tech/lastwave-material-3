@@ -69,7 +69,8 @@ function scheme(srcHex, light) {
   const T = (t) => oklchToHex(toneL(t), Math.min(0.07, pc * 0.6), h + 1.05);
   const N = (t) => oklchToHex(toneL(t), Math.min(0.012, pc * 0.12), h);
   const NV = (t) => oklchToHex(toneL(t), Math.min(0.02, pc * 0.2), h);
-  return light ? {
+  const V = (t, dh) => oklchToHex(toneL(t), Math.min(0.2, pc * 1.25), h + dh);
+  const out = light ? {
     primary: P(40), onPrimary: P(100), primaryContainer: P(90), onPrimaryContainer: P(10),
     secondary: S(40), secondaryContainer: S(90), onSecondaryContainer: S(10),
     tertiary: T(40), tertiaryContainer: T(90),
@@ -82,6 +83,8 @@ function scheme(srcHex, light) {
     surface: N(6), dim: N(6), bright: N(24), lowest: N(4), low: N(10), c: N(12), high: N(17), highest: N(22),
     onSurface: N(90), onSurfaceVariant: NV(80), outline: NV(60), outlineVariant: NV(30)
   };
+  out.vA = V(light ? 50 : 68, 0); out.vB = V(light ? 58 : 78, 0.8);
+  return out;
 }
 
 const variant = () => safe(() => LastWave.theme.getVariant(), null) || root.getAttribute('data-lw-theme-variant') || 'dark';
@@ -127,67 +130,151 @@ function shapePath(n, a, scallop) {
   }
   return 'M' + pts.join('L') + 'Z';
 }
-const SHAPES = [
-  shapePath(9, 0.06), shapePath(6, 0.11), shapePath(4, 0.15), shapePath(12, 0.05),
-  shapePath(8, 0.1, true), shapePath(5, 0.12), shapePath(7, 0.08, true), shapePath(10, 0.07)
-];
+const SHAPE_DEFS = [[9, 0.06], [6, 0.11], [4, 0.15], [12, 0.05], [8, 0.1, true], [5, 0.12], [7, 0.08, true], [10, 0.07]];
+function clipPathD(n, a, scallop) {   // same shape, normalised to 0..1 for clipPathUnits="objectBoundingBox"
+  const R = 1 / (1 + a), pts = [];
+  for (let i = 0; i < 120; i++) {
+    const th = (i / 120) * Math.PI * 2;
+    const k = scallop ? 2 * Math.abs(Math.cos((n * th) / 2)) - 1 : Math.cos(n * th);
+    const r = R * (1 + a * k);
+    pts.push(((r * Math.cos(th) + 1) / 2).toFixed(4) + ' ' + ((r * Math.sin(th) + 1) / 2).toFixed(4));
+  }
+  return 'M' + pts.join('L') + 'Z';
+}
 const hash = (s) => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); };
 
 /* ================= UI ================= */
 let floating = store.get('float', true);
-let saved = store.get('pos3', {});
+let saved = store.get('pos4', null);
 const ui = document.createElement('div');
 ui.className = 'm3p-root'; ui.setAttribute('data-playing', 'false');
 const btn = (act, icon, cls, title) => `<button class="m3p-btn ${cls || ''}" data-act="${act}" title="${title || ''}">${svg(icon)}</button>`;
+I.plus = 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z';
+I.lyrics = 'M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z';
 ui.innerHTML = `
-<div class="m3p-island m3p-art" data-key="art">
-  <div class="m3p-shapes" data-act="np">
-    <svg class="m3p-shape1" viewBox="-1.05 -1.05 2.1 2.1"><path d=""/></svg>
-    <svg class="m3p-shape2" viewBox="-1.05 -1.05 2.1 2.1"><path d=""/></svg>
-    <img class="m3p-cover" alt="">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><clipPath id="m3p-clip" clipPathUnits="objectBoundingBox"><path d=""/></clipPath></defs></svg>
+<div class="m3p-bar" data-key="bar">
+  <div class="m3p-vizwrap"><canvas class="m3p-viz" aria-hidden="true"></canvas></div>
+  <div class="m3p-left">
+    <div class="m3p-art" data-act="np">
+      <svg class="m3p-fill" viewBox="-1.05 -1.05 2.1 2.1"><path d=""/></svg>
+      <svg class="m3p-ring" viewBox="-1.05 -1.05 2.1 2.1"><path d=""/></svg>
+      <img class="m3p-cover" alt="">
+    </div>
+    <div class="m3p-meta" data-act="np"><div class="m3p-title"><span></span></div><div class="m3p-sub"><span class="m3p-artist"><span></span></span><span class="m3p-badge"></span></div></div>
+    ${btn('like', I.heart, 'm3p-like', 'Like')}
   </div>
-  <div class="m3p-meta" data-act="np"><div class="m3p-title"></div><div class="m3p-artist"></div></div>
-  ${btn('like', I.heart, 'm3p-like', 'Like')}
-</div>
-<div class="m3p-island m3p-tr" data-key="tr">
-  <div class="m3p-ctl">
-    ${btn('shuffle', I.shuffle, 'm3p-shuffle', 'Shuffle')}${btn('prev', I.prev, '', 'Previous')}
-    ${btn('play', I.play, 'm3p-play', 'Play / pause')}${btn('next', I.next, '', 'Next')}${btn('repeat', I.repeat, 'm3p-repeat', 'Repeat')}
+  <div class="m3p-center">
+    <div class="m3p-ctl">
+      ${btn('shuffle', I.shuffle, 'm3p-shuffle', 'Shuffle')}${btn('prev', I.prev, '', 'Previous')}
+      ${btn('play', I.play, 'm3p-play', 'Play / pause')}${btn('next', I.next, '', 'Next')}${btn('repeat', I.repeat, 'm3p-repeat', 'Repeat')}
+    </div>
+    <div class="m3p-seek"><span class="m3p-time m3p-cur">0:00</span><input class="m3p-range m3p-pos" type="range" min="0" max="1" step="0.1" value="0" aria-label="Seek"><span class="m3p-time m3p-dur">0:00</span></div>
   </div>
-  <div class="m3p-seek"><span class="m3p-time m3p-cur">0:00</span><input class="m3p-range m3p-pos" type="range" min="0" max="1" step="0.1" value="0" aria-label="Seek"><span class="m3p-time m3p-dur">0:00</span></div>
-</div>
-<div class="m3p-island m3p-tools" data-key="tools">
-  <span class="m3p-badge"></span>
-  ${btn('queue', I.queue, '', 'Queue')}${btn('eq', I.eq, '', 'Equalizer')}${btn('out', I.out, '', 'Output')}${btn('mini', I.mini, '', 'Mini player')}
-  ${btn('mute', I.volUp, 'm3p-mute', 'Mute')}<input class="m3p-range m3p-vol" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume">
-  ${btn('dock', I.pin, '', 'Dock player')}
+  <div class="m3p-right">
+    ${btn('menu', I.plus, 'm3p-plus', 'More')}
+  </div>
+  <div class="m3p-menu" role="menu">
+    <button class="m3p-mi" style="--i:5" data-act="lyrics">${svg(I.lyrics)}<span>Lyrics</span></button>
+    <button class="m3p-mi" style="--i:4" data-act="queue">${svg(I.queue)}<span>Queue</span></button>
+    <button class="m3p-mi" style="--i:3" data-act="eq">${svg(I.eq)}<span>Equalizer</span></button>
+    <button class="m3p-mi" style="--i:2" data-act="out">${svg(I.out)}<span>Output</span></button>
+    <button class="m3p-mi" style="--i:1" data-act="mini">${svg(I.mini)}<span>Mini player</span></button>
+    <div class="m3p-mi m3p-mivol" style="--i:0">${btn('mute', I.volUp, 'm3p-mute', 'Mute')}<input class="m3p-range m3p-vol" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume"></div>
+    <button class="m3p-mi" style="--i:0" data-act="dock">${svg(I.pin)}<span>Dock player</span></button>
+  </div>
 </div>`;
 document.body.appendChild(ui);
 const $ = (s) => ui.querySelector(s);
-const islands = { art: $('.m3p-art'), tr: $('.m3p-tr'), tools: $('.m3p-tools') };
-const pos = $('.m3p-pos'), vol = $('.m3p-vol');
+const bar = $('.m3p-bar'), pos = $('.m3p-pos'), vol = $('.m3p-vol');
 const fmt = (s) => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+/* ----- spectrum visualizer behind the controls ----- */
+const viz = { cv: $('.m3p-viz'), ca: [79, 55, 139], cb: [208, 188, 255], ta: [79, 55, 139], tb: [208, 188, 255], first: true, bins: new Array(48).fill(0), tgt: new Array(48).fill(0), lastFrame: 0, w: 0, dirty: true };
+const hexRgb = (h) => { const n = parseInt(h.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+viz.ctx = viz.cv.getContext('2d');
+const artEl = $('.m3p-art'); let lastBass = -1;
+function sizeViz() {
+  const dpr = window.devicePixelRatio || 1, w = bar.clientWidth, h = bar.clientHeight;
+  if (!w || !h) return;
+  viz.cv.width = Math.round(w * dpr); viz.cv.height = Math.round(h * dpr); viz.w = w; viz.h = h; viz.dirty = true;
+}
+const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { sizeViz(); fitAll(); }) : null;
+if (ro) ro.observe(bar);
+const offSpec = safe(() => LastWave.player.onSpectrum((f) => { viz.tgt = f.bins; viz.lastFrame = performance.now(); }));
+function vizLayer(g, bins, w, h, fill, alpha, drop, amp) {
+  const n = bins.length, pts = [];
+  for (let i = 0; i < n; i++) {
+    const v = (bins[Math.max(0, i - 1)] + bins[i] * 2 + bins[Math.min(n - 1, i + 1)]) / 4;   // light smoothing
+    const tilt = 1 + (i / (n - 1)) * 0.9;                                                      // lift the quieter highs
+    pts.push([(i / (n - 1)) * w, h - 6 + drop - Math.min(1, v * tilt) * h * amp]);
+  }
+  g.beginPath(); g.moveTo(0, h); g.lineTo(0, pts[0][1]);
+  for (let i = 0; i < n - 1; i++) g.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+  g.lineTo(w, pts[n - 1][1]); g.lineTo(w, h); g.closePath();
+  g.globalAlpha = alpha; g.fillStyle = fill; g.fill(); g.globalAlpha = 1;
+}
+function drawViz(now) {
+  const w = viz.w, h = viz.h; if (!w) return;
+  const live = now - viz.lastFrame < 400 && root.dataset.performance !== 'true';
+  let moving = false;
+  for (let i = 0; i < viz.bins.length; i++) {
+    const t = live ? (viz.tgt[i] || 0) : 0.1 + 0.05 * Math.sin(i * 0.5);   // idle = a calm static wave
+    const p = viz.bins[i], k = t > p ? 0.55 : 0.14, nv = p + (t - p) * k;
+    if (Math.abs(nv - p) > 0.0004) moving = true;
+    viz.bins[i] = nv;
+  }
+  let bass = 0; if (live) { for (let i = 0; i < 5; i++) bass += viz.bins[i]; bass = Math.min(1, bass / 5); }
+  if (Math.abs(bass - lastBass) > 0.02) { lastBass = bass; artEl.style.setProperty('--bass', bass.toFixed(2)); }
+  let fading = false;                                                      // colours glide to the new artwork colours
+  for (let i = 0; i < 3; i++) for (const [c, t] of [[viz.ca, viz.ta], [viz.cb, viz.tb]]) {
+    const d = t[i] - c[i]; if (Math.abs(d) > 0.6) { c[i] += d * 0.1; fading = true; } else c[i] = t[i];
+  }
+  if (!moving && !fading && !viz.dirty) return;
+  viz.dirty = false;
+  const g = viz.ctx; g.setTransform(viz.cv.width / w, 0, 0, viz.cv.width / w, 0, 0); g.clearRect(0, 0, w, h);
+  const rgb = (c) => 'rgb(' + Math.round(c[0]) + ',' + Math.round(c[1]) + ',' + Math.round(c[2]) + ')';
+  const g1 = g.createLinearGradient(0, 0, w, 0); g1.addColorStop(0, rgb(viz.ca)); g1.addColorStop(1, rgb(viz.cb));
+  const g2 = g.createLinearGradient(0, 0, w, 0); g2.addColorStop(0, rgb(viz.cb)); g2.addColorStop(1, rgb(viz.ca));
+  vizLayer(g, viz.bins, w, h, g1, 0.42, 0, 0.8);
+  vizLayer(g, viz.bins, w, h, g2, 0.24, 9, 0.6);
+}
+
+/* ----- marquee for long titles / artists ----- */
+function fitMarquee(box) {
+  if (!box || !box.firstElementChild) return;
+  box.classList.remove('m3p-scroll'); box.style.removeProperty('--d');
+  const over = box.scrollWidth - box.clientWidth;
+  if (over > 2 && root.dataset.performance !== 'true') {
+    box.style.setProperty('--d', '-' + Math.ceil(over + 12) + 'px');
+    box.style.setProperty('--dur', Math.max(6, over / 24 + 4).toFixed(1) + 's');
+    box.classList.add('m3p-scroll');
+  }
+}
+function fitAll() { fitMarquee($('.m3p-title')); fitMarquee($('.m3p-artist')); }
+
 const setFill = (el, f) => el.style.setProperty('--p', (Math.min(1, Math.max(0, f)) * 100).toFixed(2) + '%');
 
 /* ----- state ----- */
 let lastArt = '', lastTrackKey = '', seeking = false;
 function paintTrack(t) {
   t = t || safe(() => LastWave.player.getCurrentTrack(), null);
-  $('.m3p-title').textContent = t ? t.title : 'Nothing playing';
-  $('.m3p-artist').textContent = t ? (t.artist || (t.artists || []).join(', ')) : '';
+  $('.m3p-title > span').textContent = t ? t.title : 'Nothing playing';
+  $('.m3p-artist > span').textContent = t ? (t.artist || (t.artists || []).join(', ')) : '';
   const art = (t && t.artworkUrl) || '';
   if (art !== lastArt) { lastArt = art; const img = $('.m3p-cover'); if (art) img.src = art; else img.removeAttribute('src'); }
-  const parts = t ? [t.codec, t.bitDepth ? t.bitDepth + '-bit' : '', t.sampleRateHz ? (t.sampleRateHz / 1000) + 'k' : ''].filter(Boolean) : [];
-  $('.m3p-badge').textContent = parts.length ? String(parts[0]).toUpperCase() : '';
-  $('.m3p-badge').style.display = parts.length ? '' : 'none';
+  const codec = t && t.codec ? String(t.codec).toUpperCase() : '';
+  $('.m3p-badge').textContent = codec; $('.m3p-badge').style.display = codec ? '' : 'none';
   const key = t ? String(t.id || t.title) : '';
   if (key !== lastTrackKey) {
     lastTrackKey = key;
-    const h = hash(key);
-    $('.m3p-shape1 path').setAttribute('d', SHAPES[h % SHAPES.length]);
-    $('.m3p-shape2 path').setAttribute('d', SHAPES[(h >> 3) % SHAPES.length]);
-    const sh = $('.m3p-shapes'); sh.classList.remove('m3p-pop'); void sh.offsetWidth; sh.classList.add('m3p-pop');
+    const def = SHAPE_DEFS[hash(key) % SHAPE_DEFS.length];
+    const d = shapePath(def[0], def[1], def[2]);
+    $('.m3p-fill path').setAttribute('d', d); $('.m3p-ring path').setAttribute('d', d);
+    ui.querySelector('#m3p-clip path').setAttribute('d', clipPathD(def[0], def[1], def[2]));
+    const a = $('.m3p-art'); a.classList.remove('m3p-pop'); void a.offsetWidth; a.classList.add('m3p-pop');
+    const mt = $('.m3p-meta'); mt.classList.remove('m3p-swapin'); void mt.offsetWidth; mt.classList.add('m3p-swapin');
   }
+  requestAnimationFrame(fitAll);
   applyColour(t);
   sync();
 }
@@ -195,27 +282,36 @@ function applyColour(t) {
   const src = normHex(t && t.accentColor) || '#6750A4';
   const S = scheme(src, isLight());
   const set = (k, v) => ui.style.setProperty(k, v);
-  set('--np-surface', S.high); set('--np-on-surface', S.onSurface); set('--np-on-surface-variant', S.onSurfaceVariant);
+  set('--np-surface', S.high); set('--np-surface-2', S.highest); set('--np-on-surface', S.onSurface); set('--np-on-surface-variant', S.onSurfaceVariant);
   set('--np-primary', S.primary); set('--np-on-primary', S.onPrimary);
   set('--np-container', S.primaryContainer); set('--np-on-container', S.onPrimaryContainer);
   set('--np-tertiary-container', S.tertiaryContainer); set('--np-track', S.secondaryContainer);
+  viz.ta = hexRgb(S.vA); viz.tb = hexRgb(S.vB); viz.dirty = true;
+  if (viz.first) { viz.ca = viz.ta.slice(); viz.cb = viz.tb.slice(); viz.first = false; }
   if (isDynamic()) Object.keys(DYN).forEach((k) => root.style.setProperty(k, S[DYN[k]])); else clearDynamic();
+}
+function setIcon(el, key, d) {
+  if (el._k === key) return;
+  const first = el._k === undefined;
+  el._k = key; el.innerHTML = svg(d);
+  if (!first && root.dataset.performance !== 'true') { el.classList.remove('m3p-icopop'); void el.offsetWidth; el.classList.add('m3p-icopop'); }
 }
 function sync() {
   const P = LastWave.player;
   const playing = safe(() => P.isPlaying(), false);
   ui.setAttribute('data-playing', playing ? 'true' : 'false');
-  $('.m3p-play').innerHTML = svg(playing ? I.pause : I.play);
+  setIcon($('.m3p-play'), playing ? 'pause' : 'play', playing ? I.pause : I.play);
   const sh = safe(() => P.getShuffle(), false), rp = safe(() => P.getRepeat(), 'off');
   $('.m3p-shuffle').setAttribute('data-on', sh ? 'true' : 'false');
   $('.m3p-repeat').setAttribute('data-on', rp !== 'off' ? 'true' : 'false');
-  $('.m3p-repeat').innerHTML = svg(rp === 'one' ? I.repeatOne : I.repeat);
+  setIcon($('.m3p-repeat'), rp === 'one' ? 'one' : 'rep', rp === 'one' ? I.repeatOne : I.repeat);
   const t = safe(() => P.getCurrentTrack(), null);
   const liked = !!(t && safe(() => LastWave.library.isLiked(t.id), false));
   $('.m3p-like').setAttribute('data-on', liked ? 'true' : 'false');
-  $('.m3p-like').innerHTML = svg(liked ? I.heartOn : I.heart);
+  setIcon($('.m3p-like'), liked ? 'on' : 'off', liked ? I.heartOn : I.heart);
   const muted = safe(() => P.isMuted(), false), v = safe(() => P.getVolume(), 1);
-  $('.m3p-mute').innerHTML = svg(muted || v === 0 ? I.volOff : v < 0.5 ? I.volDown : I.volUp);
+  const vk = muted || v === 0 ? 'off' : v < 0.5 ? 'dn' : 'up';
+  setIcon($('.m3p-mute'), vk, vk === 'off' ? I.volOff : vk === 'dn' ? I.volDown : I.volUp);
   if (document.activeElement !== vol) { vol.value = v; setFill(vol, v); }
 }
 function tickPos() {
@@ -229,13 +325,16 @@ function tickPos() {
 const ACT = {
   shuffle: () => LastWave.player.toggleShuffle(), prev: () => LastWave.player.previous(), play: () => LastWave.player.togglePlay(),
   next: () => LastWave.player.next(), repeat: () => LastWave.player.cycleRepeat(), like: () => LastWave.library.toggleLike(),
-  queue: () => LastWave.window.toggleRightPanel('queue'), eq: () => LastWave.window.toggleRightPanel('eq'), out: () => LastWave.window.toggleRightPanel('output'),
+  lyrics: () => LastWave.window.toggleRightPanel('lyrics'), queue: () => LastWave.window.toggleRightPanel('queue'),
+  eq: () => LastWave.window.toggleRightPanel('eq'), out: () => LastWave.window.toggleRightPanel('output'),
   mini: () => LastWave.window.toggleMiniPlayer(), mute: () => LastWave.player.toggleMute(), np: () => LastWave.nav.navigate('/now-playing'),
-  dock: () => setFloating(false)
+  dock: () => setFloating(false), menu: () => setMenu(!menuOpen)
 };
 ui.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]'); if (!el) return;
-  const fn = ACT[el.getAttribute('data-act')]; if (fn) { safe(fn); setTimeout(sync, 60); }
+  const act = el.getAttribute('data-act'), fn = ACT[act];
+  if (fn) { safe(fn); setTimeout(sync, 60); }
+  if (menuOpen && ['lyrics', 'queue', 'eq', 'out', 'mini', 'dock', 'np'].includes(act)) setMenu(false);
 });
 pos.addEventListener('pointerdown', () => { seeking = true; });
 pos.addEventListener('input', () => { seeking = true; setFill(pos, pos.value / (pos.max || 1)); $('.m3p-cur').textContent = fmt(pos.value); });
@@ -244,62 +343,64 @@ const endSeek = () => { setTimeout(() => { seeking = false; }, 0); };
 window.addEventListener('pointerup', endSeek);
 vol.addEventListener('input', () => { const v = parseFloat(vol.value); setFill(vol, v); safe(() => LastWave.player.setVolume(v)); });
 
-/* ----- drag + layout ----- */
-const MARGIN = 16, GAP = 12;
+/* ----- "+" menu (opens a vertical stack of the other controls) ----- */
+let menuOpen = false;
+const menuEl = $('.m3p-menu'), plusBtn = $('.m3p-plus');
+function setMenu(open) {
+  menuOpen = open;
+  ui.setAttribute('data-menu', open ? 'open' : 'closed');
+  plusBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (open) {   // open upward, or downward when the bar is near the top of the window
+    const r = bar.getBoundingClientRect();
+    menuEl.classList.toggle('m3p-down', r.top < (menuEl.offsetHeight || 380) + 24);
+  }
+}
+const onDocDown = (e) => { if (menuOpen && !e.target.closest('.m3p-menu, .m3p-plus')) setMenu(false); };
+const onKey = (e) => { if (e.key === 'Escape' && menuOpen) setMenu(false); };
+document.addEventListener('pointerdown', onDocDown, true);
+document.addEventListener('keydown', onKey);
+ui.setAttribute('data-menu', 'closed');
+
+/* ----- drag + placement (one floating bar) ----- */
+const MARGIN = 16;
 const clampPos = (p, r) => ({
   x: Math.min(Math.max(8, p.x), Math.max(8, window.innerWidth - r.width - 8)),
   y: Math.min(Math.max(8, p.y), Math.max(8, window.innerHeight - r.height - 8))
 });
 function place() {
   if (!floating) return;
-  const vw = window.innerWidth, vh = window.innerHeight;
-  const R = {}; for (const k in islands) R[k] = islands[k].getBoundingClientRect();
-  if (!R.art.width) return;
-  const def = {};
-  const total = R.art.width + R.tr.width + R.tools.width + 2 * GAP;
-  if (total <= vw - 2 * MARGIN) {
-    let x = Math.round((vw - total) / 2);
-    const rowH = Math.max(R.art.height, R.tr.height, R.tools.height);
-    ['art', 'tr', 'tools'].forEach((k) => { def[k] = { x, y: vh - MARGIN - rowH + Math.round((rowH - R[k].height) / 2) }; x += R[k].width + GAP; });
-  } else {
-    let y = vh - MARGIN;
-    ['tr', 'tools', 'art'].forEach((k) => { y -= R[k].height; def[k] = { x: Math.round((vw - R[k].width) / 2), y }; y -= GAP; });
-  }
-  for (const k in islands) {
-    const p = clampPos(saved[k] || def[k], R[k]);
-    islands[k].style.left = Math.round(p.x) + 'px'; islands[k].style.top = Math.round(p.y) + 'px';
-    islands[k].classList.add('m3p-ready');
-  }
+  const r = bar.getBoundingClientRect();
+  if (!r.width) return;
+  const p = clampPos(saved || { x: (window.innerWidth - r.width) / 2, y: window.innerHeight - r.height - MARGIN }, r);
+  bar.style.left = Math.round(p.x) + 'px'; bar.style.top = Math.round(p.y) + 'px';
+  bar.classList.add('m3p-ready');
 }
 let drag = null;
 const NO_DRAG = 'button,input,a,select,textarea,[data-act]';
-ui.addEventListener('pointerdown', (e) => {
-  const isl = e.target.closest('.m3p-island');
-  if (!isl || e.button !== 0 || e.target.closest(NO_DRAG)) return;
-  const r = isl.getBoundingClientRect();
-  drag = { isl, key: isl.getAttribute('data-key'), dx: e.clientX - r.left, dy: e.clientY - r.top, r };
-  ui.setAttribute('data-dragging', 'true'); isl.setPointerCapture && isl.setPointerCapture(e.pointerId); e.preventDefault();
+bar.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || e.target.closest(NO_DRAG)) return;
+  if (menuOpen) setMenu(false);
+  const r = bar.getBoundingClientRect();
+  drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, r };
+  ui.setAttribute('data-dragging', 'true'); bar.setPointerCapture && bar.setPointerCapture(e.pointerId); e.preventDefault();
 });
 window.addEventListener('pointermove', (e) => {
   if (!drag) return;
   const p = clampPos({ x: e.clientX - drag.dx, y: e.clientY - drag.dy }, drag.r);
-  drag.isl.style.left = Math.round(p.x) + 'px'; drag.isl.style.top = Math.round(p.y) + 'px'; drag.p = p;
+  bar.style.left = Math.round(p.x) + 'px'; bar.style.top = Math.round(p.y) + 'px'; drag.p = p;
 });
 window.addEventListener('pointerup', () => {
   if (!drag) return;
-  if (drag.p) { saved[drag.key] = { x: Math.round(drag.p.x), y: Math.round(drag.p.y) }; store.set('pos3', saved); }
+  if (drag.p) { saved = { x: Math.round(drag.p.x), y: Math.round(drag.p.y) }; store.set('pos4', saved); }
   drag = null; ui.removeAttribute('data-dragging');
 });
-ui.addEventListener('dblclick', (e) => {
-  const isl = e.target.closest('.m3p-island');
-  if (!isl || e.target.closest(NO_DRAG)) return;
-  delete saved[isl.getAttribute('data-key')]; store.set('pos3', saved); place();
-});
+bar.addEventListener('dblclick', (e) => { if (e.target.closest(NO_DRAG)) return; saved = null; store.remove('pos4'); place(); });
 window.addEventListener('resize', place);
 
 function setFloating(on) {
-  floating = on; store.set('float', on);
-  if (on) { root.setAttribute('data-m3-float', 'true'); requestAnimationFrame(place); } else root.removeAttribute('data-m3-float');
+  floating = on; store.set('float', on); if (!on) setMenu(false);
+  if (on) { ui.classList.remove('m3p-leaving'); root.setAttribute('data-m3-float', 'true'); requestAnimationFrame(place); }
+  else { ui.classList.add('m3p-leaving'); setTimeout(() => { if (!floating) { root.removeAttribute('data-m3-float'); ui.classList.remove('m3p-leaving'); } }, 230); }
 }
 if (floating) root.setAttribute('data-m3-float', 'true');
 
@@ -310,7 +411,6 @@ on('playState', () => sync());
 on('queueUpdate', () => sync());
 const offVar = safe(() => LastWave.theme.onVariantChange(() => applyColour(safe(() => LastWave.player.getCurrentTrack(), null))));
 if (typeof offVar === 'function') offs.push(offVar);
-
 const offBtn = safe(() => LastWave.ui.registerPlayerBarControl({ id: 'm3-float-toggle', label: 'Float player', icon: 'pin', onClick: () => setFloating(!floating) }, pluginId));
 if (typeof offBtn === 'function') offs.push(offBtn);
 
@@ -320,18 +420,23 @@ function loop(now) {
   raf = requestAnimationFrame(loop);
   if (!floating) return;
   if (now - last < (perf() ? 250 : 33)) return;
-  last = now; tickPos();
+  last = now; tickPos(); drawViz(now);
   if (now - lastSync > 1000) { lastSync = now; sync(); }
 }
 paintTrack();
 requestAnimationFrame(() => { place(); setTimeout(place, 400); });
 raf = requestAnimationFrame(loop);
+if (document.fonts) { if (document.fonts.ready) document.fonts.ready.then(fitAll); if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', fitAll); }
 
 return () => {
+  if (document.fonts && document.fonts.removeEventListener) document.fonts.removeEventListener('loadingdone', fitAll);
   cancelAnimationFrame(raf);
   offs.forEach((f) => safe(f));
+  if (typeof offSpec === 'function') safe(offSpec);
+  if (ro) ro.disconnect();
   window.removeEventListener('resize', place); window.removeEventListener('resize', setDpi);
   window.removeEventListener('pointerup', endSeek);
+  document.removeEventListener('pointerdown', onDocDown, true); document.removeEventListener('keydown', onKey);
   ui.remove(); clearDynamic();
   root.removeAttribute('data-m3-float'); root.removeAttribute('data-m3-lowdpi');
   links.forEach((l) => l.remove());
